@@ -25,6 +25,7 @@ pub struct VL53L0x<I2C: I2c, IrqPin: Wait, Xshut: OutputPin> {
     stop_variable: u8,
     measurement_timing_budget_microseconds: u32,
     address: u8,
+    offset: i16,
 }
 
 /// MPU Error
@@ -58,24 +59,25 @@ where
     IrqPin: Wait,
     XshutPin: OutputPin,
 {
-    /// Creates new driver with default address.
+    /// Creates new driver with default address. offset in micro meters
     pub fn new(
         i2c: I2C,
         irq_pin: IrqPin,
         xshut_pin: XshutPin,
-    ) -> VL53L0x<I2C, IrqPin, XshutPin>
-    {
-        VL53L0x::with_address(i2c, irq_pin, xshut_pin, DEFAULT_ADDRESS)
+        offset: i16,
+    ) -> VL53L0x<I2C, IrqPin, XshutPin> {
+        VL53L0x::with_address(i2c, irq_pin, xshut_pin, DEFAULT_ADDRESS, offset)
     }
 
     /// Creates new driver with given address.
     pub fn with_address(
         i2c: I2C,
         irq_pin: IrqPin,
-        xshut_pin: XshutPin,
+        mut xshut_pin: XshutPin,
         address: u8,
-    ) -> VL53L0x<I2C, IrqPin, XshutPin>
-    {
+        offset: i16,
+    ) -> VL53L0x<I2C, IrqPin, XshutPin> {
+        xshut_pin.set_low().unwrap();
         VL53L0x {
             com: i2c,
             irq_pin,
@@ -85,6 +87,7 @@ where
             stop_variable: 0,
             measurement_timing_budget_microseconds: 0,
             address,
+            offset,
         }
     }
     /// Turns on, checks whoami, inits hardware
@@ -92,6 +95,7 @@ where
     pub async fn init<DELAY: DelayNs>(
         mut self,
         delay: DELAY,
+        // offset: i32,
     ) -> Result<Self, Error<E>> {
         self.power_on(delay).await?;
         let wai = self.who_am_i().await?;
@@ -108,6 +112,7 @@ where
         self,
         address: u8,
         delay: DELAY,
+        // offset: i32,
     ) -> Result<Self, Error<E>> {
         let mut self1 = self.init(delay).await?;
         self1.set_address(address).await?;
@@ -418,9 +423,23 @@ where
     #[maybe_async::async_impl]
     pub async fn read_range_mm(&mut self) -> Result<u16, Error<E>> {
         self.wait_for_data().await?;
-        self.read_16bit(Register::RESULT_RANGE_STATUS_plus_10)
+        let res = self
+            .read_16bit(Register::RESULT_RANGE_STATUS_plus_10)
             .await
-            .map_err(Error::BusError)
+            .map_err(Error::BusError)?;
+        Ok(((res as i16) + self.offset) as u16)
+    }
+
+    /// Read single
+    #[maybe_async::async_impl]
+    pub async fn read_single_range_mm(&mut self) -> Result<u16, Error<E>> {
+        self.write_register(Register::SYSRANGE_START, 0x01).await?;
+        self.wait_for_data().await?;
+        let res = self
+            .read_16bit(Register::RESULT_RANGE_STATUS_plus_10)
+            .await
+            .map_err(Error::BusError)?;
+        Ok(((res as i16) + self.offset) as u16)
     }
 
     /// readRangeContinuousMillimeters (blocking)
@@ -666,7 +685,7 @@ where
         self.write_byte(0x44, 0x00).await?;
         self.write_byte(0x45, 0x20).await?;
         self.write_byte(0x47, 0x08).await?;
-        self.write_byte(0x48, 0x28).await?;
+        self.write_byte(0x48, 0x28).await?; //wtf it is writing? Does just return 2046 otherwise.
         self.write_byte(0x67, 0x00).await?;
         self.write_byte(0x70, 0x04).await?;
         self.write_byte(0x71, 0x01).await?;
@@ -735,6 +754,23 @@ where
             .await?;
 
         // VL53L0X_PerformRefCalibration() end
+
+        //write offset???
+        // let encoded_offset = if offset >= 0 {
+        //     (offset / 250) as u32
+        // } else {
+        //     (4096 + offset / 250) as u32
+        // };
+        // self.write_16bit(
+        //     Register::ALGO_PART_TO_PART_RANGE_OFFSET_MM,
+        //     (encoded_offset as i16) as u16,
+        // )
+        // .await?;
+        // self.write_register(
+        //     Register::ALGO_PART_TO_PART_RANGE_OFFSET_MM,
+        //     offset,
+        // )
+        // .await?;
         Ok(())
     }
 
@@ -1218,6 +1254,7 @@ enum Register {
     I2C_SLAVE_DEVICE_ADDRESS = 0x8A,
     SYSTEM_THRESH_HIGH = 0x0C,
     SYSTEM_THRESH_LOW = 0x0E,
+    ALGO_PART_TO_PART_RANGE_OFFSET_MM = 0x28,
 }
 
 #[derive(Debug, Copy, Clone)]
