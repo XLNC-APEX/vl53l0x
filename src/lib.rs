@@ -63,8 +63,7 @@ where
         i2c: I2C,
         irq_pin: IrqPin,
         xshut_pin: XshutPin,
-    ) -> VL53L0x<I2C, IrqPin, XshutPin>
-    {
+    ) -> VL53L0x<I2C, IrqPin, XshutPin> {
         VL53L0x::with_address(i2c, irq_pin, xshut_pin, DEFAULT_ADDRESS)
     }
 
@@ -74,8 +73,7 @@ where
         irq_pin: IrqPin,
         xshut_pin: XshutPin,
         address: u8,
-    ) -> VL53L0x<I2C, IrqPin, XshutPin>
-    {
+    ) -> VL53L0x<I2C, IrqPin, XshutPin> {
         VL53L0x {
             com: i2c,
             irq_pin,
@@ -417,6 +415,16 @@ where
     /// reads and returns range measurement
     #[maybe_async::async_impl]
     pub async fn read_range_mm(&mut self) -> Result<u16, Error<E>> {
+        self.wait_for_data().await?;
+        self.read_16bit(Register::RESULT_RANGE_STATUS_plus_10)
+            .await
+            .map_err(Error::BusError)
+    }
+
+    /// Read single
+    #[maybe_async::async_impl]
+    pub async fn read_single_range_mm(&mut self) -> Result<u16, Error<E>> {
+        self.write_register(Register::SYSRANGE_START, 0x01).await?;
         self.wait_for_data().await?;
         self.read_16bit(Register::RESULT_RANGE_STATUS_plus_10)
             .await
