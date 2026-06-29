@@ -3,10 +3,6 @@
 #![deny(missing_docs)]
 #![deny(warnings)]
 #![no_std]
-
-#[cfg(feature = "blocking")]
-use embedded_hal::{delay::DelayNs, i2c::I2c};
-#[cfg(not(feature = "blocking"))]
 use embedded_hal_async::{delay::DelayNs, digital::Wait, i2c::I2c};
 
 use embedded_hal::digital::OutputPin;
@@ -86,7 +82,6 @@ where
         }
     }
     /// Turns on, checks whoami, inits hardware
-    #[maybe_async::maybe_async]
     pub async fn init<DELAY: DelayNs>(
         mut self,
         delay: DELAY,
@@ -101,7 +96,6 @@ where
 
     // TODO: refactor
     /// Initializes and sets new address. Calls init(), set_address()
-    #[maybe_async::maybe_async]
     pub async fn init_with_address<DELAY: DelayNs>(
         self,
         address: u8,
@@ -116,7 +110,6 @@ where
     /// Note that the address resets when the device is powered off.
     /// Only allows values between 0x08 and 0x77 as the device uses a 7 bit address and
     /// 0x00 - 0x07 and 0x78 - 0x7F are reserved
-    #[maybe_async::maybe_async]
     pub async fn set_address(
         &mut self,
         new_address: u8,
@@ -135,7 +128,6 @@ where
         Ok(())
     }
 
-    #[maybe_async::maybe_async]
     async fn power_on<DELAY: DelayNs>(
         &mut self,
         mut delay: DELAY,
@@ -145,7 +137,6 @@ where
         Ok(())
     }
 
-    #[maybe_async::maybe_async]
     async fn read_register(&mut self, reg: Register) -> Result<u8, E> {
         let mut data: [u8; 1] = [0];
         // FIXME:
@@ -157,7 +148,6 @@ where
         Ok(data[0])
     }
 
-    #[maybe_async::maybe_async]
     async fn read_byte(&mut self, reg: u8) -> Result<u8, E> {
         let mut data: [u8; 1] = [0];
         // FIXME:
@@ -167,7 +157,6 @@ where
         Ok(data[0])
     }
 
-    #[maybe_async::maybe_async]
     async fn read_6bytes(&mut self, reg: Register) -> Result<[u8; 6], E> {
         let mut ret: [u8; 6] = Default::default();
         self.read_registers(reg, &mut ret).await?;
@@ -175,7 +164,6 @@ where
         Ok(ret)
     }
 
-    #[maybe_async::maybe_async]
     async fn read_registers(
         &mut self,
         reg: Register,
@@ -194,14 +182,12 @@ where
         Ok(())
     }
 
-    #[maybe_async::maybe_async]
     async fn read_16bit(&mut self, reg: Register) -> Result<u16, E> {
         let mut buffer: [u8; 2] = [0, 0];
         self.read_registers(reg, &mut buffer).await?;
         Ok(((buffer[0] as u16) << 8) + (buffer[1] as u16))
     }
 
-    #[maybe_async::maybe_async]
     async fn write_byte(&mut self, reg: u8, byte: u8) -> Result<(), E> {
         let mut buffer = [0];
         self.com
@@ -209,7 +195,6 @@ where
             .await
     }
 
-    #[maybe_async::maybe_async]
     async fn write_register(
         &mut self,
         reg: Register,
@@ -221,7 +206,6 @@ where
             .await
     }
 
-    #[maybe_async::maybe_async]
     async fn write_6bytes(
         &mut self,
         reg: Register,
@@ -240,7 +224,6 @@ where
             .await
     }
 
-    #[maybe_async::maybe_async]
     async fn write_16bit(&mut self, reg: Register, word: u16) -> Result<(), E> {
         let mut buffer = [0];
         let msb = (word >> 8) as u8;
@@ -249,7 +232,7 @@ where
             .write_read(self.address, &[reg as u8, msb, lsb], &mut buffer)
             .await
     }
-    #[maybe_async::maybe_async]
+
     async fn write_32bit(&mut self, reg: Register, word: u32) -> Result<(), E> {
         let mut buffer = [0];
         let v1 = (word & 0xFF) as u8;
@@ -261,7 +244,6 @@ where
             .await
     }
 
-    #[maybe_async::maybe_async]
     async fn set_signal_rate_limit(&mut self, limit: f32) -> Result<bool, E> {
         if !(0.0..=511.99).contains(&limit) {
             Ok(false)
@@ -276,7 +258,6 @@ where
         }
     }
 
-    #[maybe_async::maybe_async]
     async fn get_spad_info(&mut self) -> Result<(u8, u8), Error<E>> {
         self.write_byte(0x80, 0x01).await?;
         self.write_byte(0xFF, 0x01).await?;
@@ -321,7 +302,7 @@ where
     }
 
     /// startContinuous
-    #[maybe_async::maybe_async]
+
     pub async fn start_continuous(
         &mut self,
         period_millis: u32,
@@ -364,7 +345,6 @@ where
     }
 
     /// stopContinuous()
-    #[maybe_async::maybe_async]
     pub async fn stop_continuous(&mut self) -> Result<(), E> {
         // VL53L0X_REG_SYSRANGE_MODE_SINGLESHOT
         self.write_register(Register::SYSRANGE_START, 0x01).await?;
@@ -377,31 +357,6 @@ where
         Ok(())
     }
 
-    //  TODO: implement async on GPIO1 pin interrupt driven.
-    /// reads and returns range measurement or nb::Error::WouldBlock if it's not ready yet
-    #[maybe_async::sync_impl]
-    pub fn read_range_mm(&mut self) -> nb::Result<u16, Error<E>> {
-        match self.read_register(Register::RESULT_INTERRUPT_STATUS) {
-            Ok(r) => {
-                if (r & 0x07) == 0 {
-                    Err(nb::Error::WouldBlock)
-                } else {
-                    let range_err =
-                        self.read_16bit(Register::RESULT_RANGE_STATUS_plus_10);
-                    let write_err = self.clear_interrupt_status();
-                    match (range_err, write_err) {
-                        (Ok(res), Ok(_)) => Ok(res),
-                        (Err(e), _) => Err(nb::Error::Other(Error::from(e))),
-                        (_, Err(e)) => Err(nb::Error::Other(Error::from(e))),
-                    }
-                }
-            }
-            Err(e) => Err(nb::Error::Other(Error::from(e))),
-        }
-    }
-
-    // TODO: sync impl?
-    #[maybe_async::async_impl]
     async fn wait_for_data(&mut self) -> Result<(), Error<E>> {
         self.irq_pin
             .wait_for_low()
@@ -413,7 +368,6 @@ where
     }
 
     /// reads and returns range measurement
-    #[maybe_async::async_impl]
     pub async fn read_range_mm(&mut self) -> Result<u16, Error<E>> {
         self.wait_for_data().await?;
         self.read_16bit(Register::RESULT_RANGE_STATUS_plus_10)
@@ -422,7 +376,6 @@ where
     }
 
     /// Read single
-    #[maybe_async::async_impl]
     pub async fn read_single_range_mm(&mut self) -> Result<u16, Error<E>> {
         self.write_register(Register::SYSRANGE_START, 0x01).await?;
         self.wait_for_data().await?;
@@ -431,61 +384,8 @@ where
             .map_err(Error::BusError)
     }
 
-    /// readRangeContinuousMillimeters (blocking)
-    #[maybe_async::maybe_async]
-    pub async fn read_range_continuous_millimeters_blocking(
-        &mut self,
-    ) -> Result<u16, Error<E>> {
-        let mut c = 0;
-        while (self
-            .read_register(Register::RESULT_INTERRUPT_STATUS)
-            .await?
-            & 0x07)
-            == 0
-        {
-            c += 1;
-            if c == 10000 {
-                return Err(Error::Timeout);
-            }
-        }
-        let range_err =
-            self.read_16bit(Register::RESULT_RANGE_STATUS_plus_10).await;
-        // don't use ? to cleanup
-        self.clear_interrupt_status().await?;
-
-        Ok(range_err?)
-    }
-
-    /// readRangeSingleMillimeters (blocking)
-    #[maybe_async::maybe_async]
-    pub async fn read_range_single_millimeters_blocking(
-        &mut self,
-    ) -> Result<u16, Error<E>> {
-        self.write_byte(0x80, 0x01).await?;
-        self.write_byte(0xFF, 0x01).await?;
-        self.write_byte(0x00, 0x00).await?;
-        let sv = self.stop_variable;
-        self.write_byte(0x91, sv).await?;
-        self.write_byte(0x00, 0x01).await?;
-        self.write_byte(0xFF, 0x00).await?;
-        self.write_byte(0x80, 0x00).await?;
-
-        self.write_register(Register::SYSRANGE_START, 0x01).await?;
-
-        // "Wait until start bit has been cleared"
-        let mut c = 0;
-        while (self.read_register(Register::SYSRANGE_START).await? & 0x01) != 0
-        {
-            c += 1;
-            if c == 10000 {
-                return Err(Error::Timeout);
-            }
-        }
-        self.read_range_continuous_millimeters_blocking().await
-    }
-
     // performSingleRefCalibration(uint8_t vhvInitByte)
-    #[maybe_async::maybe_async]
+
     async fn perform_single_ref_calibration(
         &mut self,
         vhv_init_byte: u8,
@@ -511,7 +411,6 @@ where
         Ok(())
     }
 
-    #[maybe_async::maybe_async]
     async fn init_hardware(&mut self) -> Result<(), Error<E>> {
         // VL53L0X_DataInit() begin
 
@@ -747,12 +646,11 @@ where
     }
 
     /// Returns who am i
-    #[maybe_async::maybe_async]
+
     pub async fn who_am_i(&mut self) -> Result<u8, E> {
         self.read_register(Register::WHO_AM_I).await
     }
 
-    #[maybe_async::maybe_async]
     async fn get_vcsel_pulse_period(
         &mut self,
         ty: VcselPeriodType,
@@ -770,7 +668,7 @@ where
     }
 
     // getSequenceStepEnables(VL53L0XSequenceStepEnables* enables) {
-    #[maybe_async::maybe_async]
+
     async fn get_sequence_step_enables(&mut self) -> Result<SeqStepEnables, E> {
         let sequence_config: u8 =
             self.read_register(Register::SYSTEM_SEQUENCE_CONFIG).await?;
@@ -784,7 +682,7 @@ where
     }
 
     // getSequenceStepTimeouts(timeouts)
-    #[maybe_async::maybe_async]
+
     async fn get_sequence_step_timeouts(
         &mut self,
         enables: &SeqStepEnables,
@@ -832,7 +730,7 @@ where
     }
 
     // uint32_t VL53L0X::getMeasurementTimingBudget() {
-    #[maybe_async::maybe_async]
+
     async fn get_measurement_timing_budget(&mut self) -> Result<u32, E> {
         let start_overhead: u32 = 1910;
         let end_overhead: u32 = 960;
@@ -872,7 +770,7 @@ where
     }
 
     /// setMeasurementTimingBudget(budget_microseconds)
-    #[maybe_async::maybe_async]
+
     pub async fn set_measurement_timing_budget(
         &mut self,
         budget_microseconds: u32,
@@ -970,7 +868,7 @@ where
     /// # Ok(())
     /// # }
     /// ```
-    #[maybe_async::maybe_async]
+
     pub async fn set_interrupt_thresholds_mm(
         &mut self,
         low_mm: u16,
@@ -1000,7 +898,7 @@ where
 
     /// Retrieve the currently stored thresholds (millimetres).
     /// Returns (low_mm, high_mm).
-    #[maybe_async::maybe_async]
+
     pub async fn get_interrupt_thresholds_mm(
         &mut self,
     ) -> Result<(u16, u16), Error<E>> {
@@ -1040,7 +938,7 @@ where
     /// # Ok(())
     /// # }
     /// ```
-    #[maybe_async::maybe_async]
+
     pub async fn set_gpio_config(
         &mut self,
         func: GpioFunctionality,
@@ -1080,7 +978,7 @@ where
     }
 
     /// Clear the interrupt status.
-    #[maybe_async::maybe_async]
+
     pub async fn clear_interrupt_status(&mut self) -> Result<(), E> {
         self.write_register(Register::SYSTEM_INTERRUPT_CLEAR, 0x01)
             .await?;
