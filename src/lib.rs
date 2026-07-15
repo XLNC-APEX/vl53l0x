@@ -302,7 +302,6 @@ where
     }
 
     /// startContinuous
-
     pub async fn start_continuous(
         &mut self,
         period_millis: u32,
@@ -361,27 +360,34 @@ where
         self.irq_pin
             .wait_for_low()
             .await
-            .map_err(|_| Error::GpioError)?;
-        self.clear_interrupt_status()
-            .await
-            .map_err(|e| Error::BusError(e))
+            .map_err(|_| Error::GpioError)
     }
 
     /// reads and returns range measurement
     pub async fn read_range_mm(&mut self) -> Result<u16, Error<E>> {
         self.wait_for_data().await?;
-        self.read_16bit(Register::RESULT_RANGE_STATUS_plus_10)
+        let d = self
+            .read_16bit(Register::RESULT_RANGE_STATUS_plus_10)
             .await
-            .map_err(Error::BusError)
+            .map_err(Error::BusError)?;
+        self.clear_interrupt_status()
+            .await
+            .map_err(|e| Error::BusError(e))?;
+        Ok(d)
     }
 
     /// Read single
     pub async fn read_single_range_mm(&mut self) -> Result<u16, Error<E>> {
         self.write_register(Register::SYSRANGE_START, 0x01).await?;
         self.wait_for_data().await?;
-        self.read_16bit(Register::RESULT_RANGE_STATUS_plus_10)
+        let d = self
+            .read_16bit(Register::RESULT_RANGE_STATUS_plus_10)
             .await
-            .map_err(Error::BusError)
+            .map_err(Error::BusError)?;
+        self.clear_interrupt_status()
+            .await
+            .map_err(|e| Error::BusError(e))?;
+        Ok(d)
     }
 
     // performSingleRefCalibration(uint8_t vhvInitByte)
@@ -646,7 +652,6 @@ where
     }
 
     /// Returns who am i
-
     pub async fn who_am_i(&mut self) -> Result<u8, E> {
         self.read_register(Register::WHO_AM_I).await
     }
@@ -770,7 +775,6 @@ where
     }
 
     /// setMeasurementTimingBudget(budget_microseconds)
-
     pub async fn set_measurement_timing_budget(
         &mut self,
         budget_microseconds: u32,
@@ -868,7 +872,6 @@ where
     /// # Ok(())
     /// # }
     /// ```
-
     pub async fn set_interrupt_thresholds_mm(
         &mut self,
         low_mm: u16,
@@ -898,7 +901,6 @@ where
 
     /// Retrieve the currently stored thresholds (millimetres).
     /// Returns (low_mm, high_mm).
-
     pub async fn get_interrupt_thresholds_mm(
         &mut self,
     ) -> Result<(u16, u16), Error<E>> {
@@ -938,7 +940,6 @@ where
     /// # Ok(())
     /// # }
     /// ```
-
     pub async fn set_gpio_config(
         &mut self,
         func: GpioFunctionality,
@@ -978,7 +979,6 @@ where
     }
 
     /// Clear the interrupt status.
-
     pub async fn clear_interrupt_status(&mut self) -> Result<(), E> {
         self.write_register(Register::SYSTEM_INTERRUPT_CLEAR, 0x01)
             .await?;
